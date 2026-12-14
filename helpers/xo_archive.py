@@ -2,6 +2,7 @@ from requests import request
 from collections import defaultdict
 import pandas as pd
 import numpy as np
+from astropy import units 
 
 BASE_URL = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+"
 
@@ -122,15 +123,16 @@ def get_exoplanet_parameters(
         ]
 
         # pass them to helper function 
-        densities, masses = get_berger_density(gaia_ids=gaia_ids)
+        densities, stellar_masses, mass_ratios = get_berger_density(gaia_ids=gaia_ids, parameters=parameters)
         for i in range(len(parameters)):
             parameters[i]["berger_dens"] = densities[i]
-            parameters[i]["berger_mass"] = masses[i]
-            
+            parameters[i]["berger_mass"] = stellar_masses[i]
+            parameters[i]["mass_ratios"] = mass_ratios[i]
+
         return parameters
 
 
-def get_berger_density(gaia_ids):
+def get_berger_density(gaia_ids, parameters):
     """Get the stellar densities estimated by Berger+2023 associated with a collection of Gaia IDs
 
     Parameters
@@ -152,7 +154,8 @@ def get_berger_density(gaia_ids):
     gaia_df = pd.read_csv(base + "GKTHCatalog_Table2.csv")
 
     densities = np.repeat(-1, len(gaia_ids)).astype(float)
-    masses = np.repeat(-1, len(gaia_ids)).astype(float)
+    stellar_masses = np.repeat(-1, len(gaia_ids)).astype(float)
+    mass_ratios = np.repeat(-1, len(gaia_ids)).astype(float)
 
     for i in range(len(gaia_ids)):
         if np.isnan(gaia_ids[i]) == False:
@@ -171,7 +174,25 @@ def get_berger_density(gaia_ids):
                 mass = stellar_df[in_stellar_table]["iso_mass"].values.tolist()
                 if len(mass) > 1:
                     print('error! gaia id found to have more than one berger mass')
-                masses[i] = mass[0]
+                stellar_masses[i] = mass[0]
+
+                R_p = parameters[i]['pl_rade']*units.R_earth
+                if R_p < 1.23*units.R_earth:
+                    C, S = 0.00346, 0.2790
+                elif 1.23*units.R_earth <= R_p < 11.1*units.R_earth:
+                    C, S = -0.0925, 0.589
+                elif R_p >= 14.3*units.R_earth:
+                    C, S = -2.85, 0.881
+                else: 
+                    print('cannot calculate Mp, M-R relationship is degenerate at this Rp range')
+            
+                Curly_R = np.log10(R_p / units.R_earth)
+                Curly_M = (Curly_R-C)/S
+                M_p = (10**Curly_M)*units.M_earth 
+            
+                mass_star = np.array(mass[0])
+                mass_ratio = (M_p.to(units.Msun) / mass_star).value
+                mass_ratios[i] = mass_ratio
 
             else:
                 print('not in table!')
@@ -180,7 +201,7 @@ def get_berger_density(gaia_ids):
                 print('error! gaia id found to have more than one stellar id ')
         else:
             print('no gaia id found!')
-    return densities, masses
+    return densities, stellar_masses, mass_ratios
 
 
 def transpose_parameters(parameters):
