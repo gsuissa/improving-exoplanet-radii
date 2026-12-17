@@ -15,8 +15,6 @@ from statsmodels.graphics.tsaplots import plot_acf
 
 def diagnostic_plots(lc, lc_final, transits, transit_windows, param_lists, model, difference, std_calculated, mean_tweaked, sigma, flags_nsigma):
     
-    system_name = param_lists['pl_name'][0][0:-2]
-    
     # Model/data comparison plot
     p = lc.scatter()
     plt.close()
@@ -40,12 +38,13 @@ def diagnostic_plots(lc, lc_final, transits, transit_windows, param_lists, model
     plt.plot(p, diff_sorted,label='residuals',color='deeppink',zorder=1)
     plt.plot(norm_cdf*N, diff_sorted, label='gaussian',color='k',zorder=0)
     plt.ylim(1-mean_tweaked-5*std_calculated, 1-mean_tweaked+5*std_calculated)
+    #plt.axhline(1-mean_tweaked,color='k')
     plt.axhline(1-mean_tweaked-std_calculated,color='k',ls='dashed')
     plt.axhline(1-mean_tweaked+std_calculated,color='k',ls='dashed')
     plt.xlabel("Frequency")
     plt.ylabel("Flux")
     plt.legend(fontsize=12)
-    #plt.savefig('output/'+system_name+'/long/'+system_name+'_plots/diagnostic_plots/cdf.png', dpi=300, bbox_inches="tight")
+    #plt.savefig('output/Kepler-62/long/Kepler-62_plots/diagnostic_plots/K62-cdf.jpg', dpi=300, bbox_inches="tight")
     
     # Residuals histogram plot
     fig, ax = plt.subplots()
@@ -56,7 +55,7 @@ def diagnostic_plots(lc, lc_final, transits, transit_windows, param_lists, model
     else:
         bins_number = 1000
     h, bins = np.histogram(1-difference, bins=bins_number)
-    plt.hist(1-difference, bins=bins, density=True, color='cornflowerblue')
+    plt.hist(1-difference, bins=bins, density=True,color='cornflowerblue')
     plt.plot(bins, norm(1-mean_tweaked, std_calculated).pdf(bins), linewidth=2, color='black',label='gaussian')
     plt.axvline(1-mean_tweaked-(sigma*std_calculated),ls='dashed',color='k')
     plt.axvline(1-mean_tweaked+(sigma*std_calculated),ls='dashed',color='k',label="{0}-sigma".format(sigma))
@@ -66,7 +65,7 @@ def diagnostic_plots(lc, lc_final, transits, transit_windows, param_lists, model
     plt.xlabel("Residuals")
     plt.ylabel("Probability")
     plt.legend(fontsize=12,loc='upper right')
-    #plt.savefig('output/'+system_name+'/long/'+system_name+'_plots/diagnostic_plots/hist.png', dpi=300, bbox_inches="tight")
+    #plt.savefig('output/Kepler-62/long/Kepler-62_plots/diagnostic_plots/K62-histogram.jpg', dpi=300, bbox_inches="tight")
     
     # Highlighting outliers plot
     fig, ax = plt.subplots(figsize=(10,4))
@@ -78,7 +77,7 @@ def diagnostic_plots(lc, lc_final, transits, transit_windows, param_lists, model
     plt.xlabel("Time [BKJD]")
     plt.ylabel("Normalized flux")
     plt.legend(fontsize=10,loc='lower right')
-    plt.show()
+    #plt.savefig('K62-outliers.jpg', dpi=300, bbox_inches="tight")
     
     # Outlier distribution plot
     fig, ax = plt.subplots()
@@ -105,7 +104,7 @@ def diagnostic_plots(lc, lc_final, transits, transit_windows, param_lists, model
             ax[i].set_xlabel('Time since transit (days)')
             ax[i].set_title('Planet '+ str(letter),fontsize=20)
         plt.tight_layout()
-        #plt.savefig('output/'+system_name+'/long/'+system_name+'_plots/diagnostic_plots/folded.png', dpi=300, bbox_inches="tight")
+        #plt.savefig('output/Kepler-62/long/Kepler-62_plots/diagnostic_plots/K62-folded.jpg', dpi=300, bbox_inches="tight")
     
     # Transit windows plot 
     plt.figure(figsize=(10,4))
@@ -211,72 +210,63 @@ def periodogram_boxleastsquares(lc_final, lower_period, upper_period):
     plt.show() 
 
 
-def plot_fittedlightcurves(transit_windows, param_lists, map_soln):
-    system_name = param_lists['pl_name'][0][0:-2]
-    
-    t = transit_windows["time"].value
-    y = transit_windows["flux"].value
+def plot_fittedlightcurves(lc_final, param_lists, map_soln):
+
+    t = lc_final["time"].value
+    y = lc_final["flux"].value
     gp_mod = map_soln["gp_pred"] + map_soln["mean"]
 
     fig, axes = plt.subplots(3, 1, figsize=(10, 7), sharex=True)
     
     # plotting gp_model against data 
     ax = axes[0]
-    ax.scatter(transit_windows["time"].value, transit_windows["flux"].value, color="k", label="data (transits removed)", s=2)
-    ax.plot(t, gp_mod, color="green", label="GP model",lw=2.5)
-    ax.legend(fontsize=8, loc=3, bbox_to_anchor=(1, 0.4))
-    ax.set_ylabel("normalized flux")
-    ax.yaxis.set_label_coords(-0.15, 0.5)
+    ax.plot(t, y, "k", label="data")
+    ax.plot(t, gp_mod, color="C2", label="gp model")
+    ax.legend(fontsize=10)
+    ax.set_ylabel("relative flux")
 
     # plotting de-trended data 
     ax = axes[1]
-    ax.scatter(t, y - gp_mod, color="k", label="de-trended data", s=2)
+    ax.plot(t, y - gp_mod, "k", label="de-trended data")
     for i, l in enumerate(param_lists['pl_letter']):
-        ax.plot(t, map_soln["light_curves"][:, i], label="planet {0}".format(l), lw=2)
-    ax.legend(fontsize=8, loc=3, bbox_to_anchor=(1, 0.2))
-    ax.set_ylabel("de-trended flux")
+        ax.plot(t, map_soln["light_curves"][:, i], label="planet {0}".format(l))
+    ax.legend(fontsize=10, loc=3)
+    ax.set_ylabel("de-trended flux [ppt]")
     
     # plotting residuals 
     ax = axes[2]
     mod = gp_mod + np.sum(map_soln["light_curves"], axis=-1)
     rms = np.sqrt(np.median((y-mod)**2))
     mask = np.abs(y-mod) < 7 * rms
-    ax.scatter(t, y - mod, color="k", label='residuals', s=2, zorder=2)
-    plt.plot(t[~mask], (y-mod)[~mask], "xr", label="outliers",zorder=1)
+    ax.plot(t, y - mod, "k")
+    plt.plot(t[~mask], (y-mod)[~mask], "xr", label="outliers")
     ax.axhline(0, color="#aaaaaa", lw=1)
-    ax.legend(fontsize=8, loc=3, bbox_to_anchor=(1, 0.4))
-    ax.set_ylabel("residuals")
+    ax.set_ylabel("residuals [ppt]")
     
     plt.xlim(min(t), min(t)+200)
-    plt.xlabel("time [BKJD]")
+    plt.xlabel("time [days]")
     plt.tight_layout()
-    #plt.savefig('output/'+system_name+'/long/'+system_name+'_plots/model_plots/detrended_fitted.png', dpi=300, bbox_inches="tight")
 
     return fig, mask 
 
 
 def folded_plots(lc_final, param_lists, map_soln):
-    system_name = param_lists['pl_name'][0][0:-2]
-    
     detrended_data = lk.LightCurve(time=lc_final['time'], flux=lc_final['flux']-map_soln["gp_pred"])
     gp_model = lk.LightCurve(time=lc_final['time'], flux=map_soln['gp_pred']+map_soln['mean'])
-    
-    fig, ax = plt.subplots(len(param_lists['pl_letter']), figsize=(12,20))
-    with plt.style.context(lk.MPLSTYLE):
-        for n, letter in enumerate(param_lists['pl_letter']):
+    for n, letter in enumerate(param_lists['pl_letter']):
 
-            model = lk.LightCurve(time=lc_final['time'], flux=map_soln["light_curves"][:,n]+map_soln['mean'])
-            #lc_final.fold(period=map_soln['period'][n], epoch_time=map_soln['t0'][n]).scatter(ax=ax[n], alpha=1, label='data',color='steelblue',s=20)
-            detrended_data.fold(period=map_soln['period'][n], epoch_time=map_soln['t0'][n]).scatter(ax=ax[n], label='stellar variability removed', color='palevioletred',s=20)
-            model.fold(period=map_soln['period'][n], epoch_time=map_soln['t0'][n]).plot(ax=ax[n],color='k',lw=2,label='model')
-            ax[n].set_xlim(-0.5,0.5)
-            ax[n].legend(loc='lower right',fontsize=12)
-            ax[n].set_title('Planet '+ str(letter),fontsize=20)
-            ax[n].set_xlabel('Time since transit (days)')
-            ax[n].set_ylabel('Normalized flux')
-        plt.tight_layout()  
-        #plt.savefig('output/'+system_name+'/long/'+system_name+'_plots/model_plots/detrended_folded.png', dpi=300, bbox_inches="tight")
-        
+        model = lk.LightCurve(time=lc_final['time'], flux=map_soln["light_curves"][:,n]+map_soln['mean'])
+    
+        fig, ax = plt.subplots(figsize=(12,4))
+        lc_final.fold(period=map_soln['period'][n], epoch_time=map_soln['t0'][n]).scatter(ax=ax, alpha=1, label='raw data',color='cadetblue',s=20)
+        detrended_data.fold(period=map_soln['period'][n], epoch_time=map_soln['t0'][n]).scatter(ax=ax, label='stellar variability removed', color='orange',s=20)
+        #gp_model.fold(period=map_soln['period'][n], epoch_time=map_soln['t0'][n]).scatter(ax=ax, label='gp model')
+        model.fold(period=map_soln['period'][n], epoch_time=map_soln['t0'][n]).plot(ax=ax,color='k',lw=2,label='best fit model')
+        plt.xlim(-0.5,0.5)
+        #ax.legend().remove()
+        plt.title('planet '+ str(letter),fontsize=20)
+        plt.annotate("radius = {0:.4f} R$_\oplus$".format(map_soln['r_p'][n]*units.solRad.to(units.earthRad)),(0.78, -0.05),xycoords="axes fraction",xytext=(7,25),textcoords="offset points",va="top",ha="left",fontsize=15)
+        plt.tight_layout()   
     
     
 def plot_psd(map_soln):
@@ -328,6 +318,55 @@ def acf_plot(notransits, gp_map_soln):
     ax.scatter(cadence_offset, kernel, color='black')
     #ax.set_xlim(0,50)
     #ax.set_ylim(0.1,1)
+
+
+def plot_acf_by_quarter(lcc, param_lists, gp_map_soln, notransits): 
+    fig, ax = plt.subplots()
+
+    # clean up outliers before 
+    for i in range(17):
+        lc_i = lcc[i].remove_nans()
+        transit_mask = lc_i.create_transit_mask(period=param_lists['pl_orbper']*units.day, 
+                                                transit_time=(Time(param_lists["pl_tranmid"],format="jd")), 
+                                                duration=param_lists['pl_trandur']*units.hour)
+        lc_i = lc_i[~transit_mask]
+        # how is plot_Acf function handling gaps in data 
+        # overplot kernel 
+        lags = 500
+        
+        jitter = np.exp(gp_map_soln['log_jitter'])
+        
+        # SHO term 1 (Q > 1/2)
+        sigma = np.exp(gp_map_soln['log_sigma_1'])
+        rho = np.exp(gp_map_soln['log_rho_1']) 
+        Q = np.exp(gp_map_soln['log_Q_1']) 
+        cadence_offset = np.linspace(0, lags-1, lags)
+        tau = cadence_offset*0.0204166667
+        w0 = 2*np.pi / rho 
+        eta = np.sqrt(np.abs(1 - (1/(4*Q**2))))
+
+        jitter_contribution = jitter**2 + np.mean(notransits['flux_err'])**2
+        sho_kernel_1 = sigma**2 / (sigma**2 + jitter_contribution) * np.exp(-w0 * tau / (2*Q)) * (np.cos(eta * w0 * tau) + 1/(2*eta*Q)*np.sin(eta * w0 * tau))
+        
+        # SHO term 2 (Q < 1/2)
+        sigma = np.exp(gp_map_soln['log_sigma_2'])
+        rho = np.exp(gp_map_soln['log_rho_2']) 
+        Q = np.exp(gp_map_soln['log_Q_2'])
+        w0 = 2*np.pi / rho 
+        eta = np.sqrt(np.abs(1 - (1/(4*Q**2))))
+
+        sho_kernel_2 = sigma**2 / (sigma**2 + jitter_contribution) * np.exp(-w0 * tau / (2*Q)) * (np.cosh(eta * w0 * tau) + 1/(2*eta*Q)*np.sinh(eta * w0 * tau))
+
+        kernel = sho_kernel_1 + sho_kernel_2
+        
+        ax.scatter(cadence_offset, kernel, color='black',zorder=18)
+        #acf_quarter = acf(lc_i['flux'] - np.mean(lc_i['flux']), nlags=499, missing='conservative')
+        #ax.scatter(cadence_offset, acf_quarter - np.mean(acf_quarter[10:20]))
+        plot_acf(np.array(lc_i['flux'] - np.mean(lc_i['flux'])), lags=lags, use_vlines=False, ax=ax, missing='conservative')
+        ax.set_xlim(0,50)
+        #ax.set_ylim(-0.1,)
+
+    plt.show()
 
 
 
