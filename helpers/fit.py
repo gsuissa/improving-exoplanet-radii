@@ -307,7 +307,7 @@ def optimize_model(lc, initial_guesses, gp_map_soln, cadence='long', u_init=[0.3
 
         # Compute the model light curve using starry
         light_curves = model_lightcurve.get_light_curve(
-            orbit=orbit, r=r_p, t=lc["time"].value, texp=texp*units.day, oversample=oversample)
+            orbit=orbit, r=r_p, t=lc["time"].value, texp=texp)
         light_curve = tt.sum(light_curves, axis=-1) + mean 
 
         # Here we track the value of the model light curve for plotting purposes
