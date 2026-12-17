@@ -9,6 +9,8 @@ from astropy.time import Time
 from astropy.timeseries import BoxLeastSquares
 from scipy.stats import norm 
 from statsmodels.graphics.tsaplots import plot_acf
+import theano 
+import aesara_theano_fallback.tensor as tt
 
 
 # as docstring to all of these 
@@ -291,7 +293,46 @@ def plot_psd(map_soln):
     plt.show()
 
 
-def acf_plot(notransits, gp_map_soln):
+def acf_plot(notransits, gp_map_soln, offset):
+    lags = 500
+    cadence_offset = np.linspace(0, lags-1, lags)
+    tau = cadence_offset*offset
+
+    # SHO term 1 (Q > 1/2)
+    jitter = np.exp(gp_map_soln['log_jitter'])
+    sigma_1 = np.exp(gp_map_soln['log_sigma_1'])
+    rho = np.exp(gp_map_soln['log_rho_1'])
+    Q = np.exp(gp_map_soln['log_Q_1'])
+    w0 = 2*np.pi / rho
+    eta = np.sqrt(np.abs(1 - (1/(4*Q**2))))
+    shape_1 = np.exp(-w0 * tau / (2*Q)) * (np.cos(eta * w0 * tau) + 1/(2*eta*Q)*np.sin(eta * w0 * tau))
+
+    # SHO term 2 (Q < 1/2)
+    sigma_2 = np.exp(gp_map_soln['log_sigma_2'])
+    rho = np.exp(gp_map_soln['log_rho_2'])
+    Q = np.exp(gp_map_soln['log_Q_2'])
+    w0 = 2*np.pi / rho
+    # Written as two decaying exponentials so that nothing overflows
+    f = np.sqrt(1 - 4*Q**2)
+    a = w0 * tau / (2*Q)
+    shape_2 = 0.5 * ((1 + 1/f) * np.exp(-a * (1 - f))
+                     + (1 - 1/f) * np.exp(-a * (1 + f)))
+
+    # Normalize by the total variance so the autocorrelation is 1 at zero lag
+    jitter_var = jitter**2 + np.mean(notransits['flux_err']**2)
+    total_var = sigma_1**2 + sigma_2**2 + jitter_var
+    kernel = (sigma_1**2 * shape_1 + sigma_2**2 * shape_2) / total_var
+    kernel[0] = 1.0  # white noise contributes only at zero lag
+
+    fig, ax = plt.subplots()
+    #acf_quarter = acf(lc_i['flux'] - np.mean(lc_i['flux']), nlags=499, missing='conservative')
+    #ax.scatter(cadence_offset, acf_quarter - np.mean(acf_quarter[10:20]))
+    plot_acf(notransits['flux'] - np.mean(notransits['flux']), lags=lags, use_vlines=False, ax=ax, missing='conservative')
+    ax.scatter(cadence_offset, kernel, color='black')
+    #ax.set_xlim(0,50)
+    #ax.set_ylim(0.1,1)
+
+def acf_plot_old(notransits, gp_map_soln, offset=0.0204166667):
     lags = 500
 
     # SHO term 1 (Q > 1/2)
@@ -301,7 +342,7 @@ def acf_plot(notransits, gp_map_soln):
     rho = np.exp(gp_map_soln['log_rho_1']) 
     Q = np.exp(gp_map_soln['log_Q_1']) 
     cadence_offset = np.linspace(0, lags-1, lags)
-    tau = cadence_offset*0.0204166667
+    tau = cadence_offset*offset
     w0 = 2*np.pi / rho 
     eta = np.sqrt(np.abs(1 - (1/(4*Q**2))))
 
@@ -328,54 +369,56 @@ def acf_plot(notransits, gp_map_soln):
     #ax.set_xlim(0,50)
     #ax.set_ylim(0.1,1)
 
+def acf_plot(notransits, gp_map_soln, max_lag_days=10.2):
+    # Read the cadence spacing from the data (works for long and short cadence)
+    t = notransits['time']
+    t = np.asarray(getattr(t, 'value', t), dtype=float)
+    dt = np.median(np.diff(t))  # days
+    lags = int(round(max_lag_days / dt))
+    cadence_offset = np.arange(lags)
+    tau = cadence_offset*dt
 
-def plot_acf_by_quarter(lcc, param_lists, gp_map_soln, notransits): 
+    # SHO term 1 (Q > 1/2)
+    jitter = np.exp(gp_map_soln['log_jitter'])
+    sigma_1 = np.exp(gp_map_soln['log_sigma_1'])
+    rho = np.exp(gp_map_soln['log_rho_1'])
+    Q = np.exp(gp_map_soln['log_Q_1'])
+    w0 = 2*np.pi / rho
+    eta = np.sqrt(np.abs(1 - (1/(4*Q**2))))
+    shape_1 = np.exp(-w0 * tau / (2*Q)) * (np.cos(eta * w0 * tau) + 1/(2*eta*Q)*np.sin(eta * w0 * tau))
+
+    # SHO term 2 (Q < 1/2)
+    sigma_2 = np.exp(gp_map_soln['log_sigma_2'])
+    rho = np.exp(gp_map_soln['log_rho_2'])
+    Q = np.exp(gp_map_soln['log_Q_2'])
+    w0 = 2*np.pi / rho
+    # Written as two decaying exponentials so that nothing overflows
+    f = np.sqrt(1 - 4*Q**2)
+    a = w0 * tau / (2*Q)
+    shape_2 = 0.5 * ((1 + 1/f) * np.exp(-a * (1 - f))
+                     + (1 - 1/f) * np.exp(-a * (1 + f)))
+
+    # Normalize by the total variance so the autocorrelation is 1 at zero lag
+    jitter_var = jitter**2 + np.nanmean(notransits['flux_err']**2)
+    total_var = sigma_1**2 + sigma_2**2 + jitter_var
+    kernel = (sigma_1**2 * shape_1 + sigma_2**2 * shape_2) / total_var
+    kernel[0] = 1.0  # white noise contributes only at zero lag
+
+    # Put the flux on an evenly spaced grid, with NaN in the gaps
+    flux = notransits['flux']
+    flux = np.ma.filled(np.ma.asarray(getattr(flux, 'value', flux), dtype=float), np.nan)
+    steps = np.maximum(1, np.round(np.diff(t) / dt)).astype(int)
+    index = np.concatenate([[0], np.cumsum(steps)])
+    gridded = np.full(index[-1] + 1, np.nan)
+    gridded[index] = flux
+
     fig, ax = plt.subplots()
-
-    # clean up outliers before 
-    for i in range(17):
-        lc_i = lcc[i].remove_nans()
-        transit_mask = lc_i.create_transit_mask(period=param_lists['pl_orbper']*units.day, 
-                                                transit_time=(Time(param_lists["pl_tranmid"],format="jd")), 
-                                                duration=param_lists['pl_trandur']*units.hour)
-        lc_i = lc_i[~transit_mask]
-        # how is plot_Acf function handling gaps in data 
-        # overplot kernel 
-        lags = 500
-        
-        jitter = np.exp(gp_map_soln['log_jitter'])
-        
-        # SHO term 1 (Q > 1/2)
-        sigma = np.exp(gp_map_soln['log_sigma_1'])
-        rho = np.exp(gp_map_soln['log_rho_1']) 
-        Q = np.exp(gp_map_soln['log_Q_1']) 
-        cadence_offset = np.linspace(0, lags-1, lags)
-        tau = cadence_offset*0.0204166667
-        w0 = 2*np.pi / rho 
-        eta = np.sqrt(np.abs(1 - (1/(4*Q**2))))
-
-        jitter_contribution = jitter**2 + np.mean(notransits['flux_err'])**2
-        sho_kernel_1 = sigma**2 / (sigma**2 + jitter_contribution) * np.exp(-w0 * tau / (2*Q)) * (np.cos(eta * w0 * tau) + 1/(2*eta*Q)*np.sin(eta * w0 * tau))
-        
-        # SHO term 2 (Q < 1/2)
-        sigma = np.exp(gp_map_soln['log_sigma_2'])
-        rho = np.exp(gp_map_soln['log_rho_2']) 
-        Q = np.exp(gp_map_soln['log_Q_2'])
-        w0 = 2*np.pi / rho 
-        eta = np.sqrt(np.abs(1 - (1/(4*Q**2))))
-
-        sho_kernel_2 = sigma**2 / (sigma**2 + jitter_contribution) * np.exp(-w0 * tau / (2*Q)) * (np.cosh(eta * w0 * tau) + 1/(2*eta*Q)*np.sinh(eta * w0 * tau))
-
-        kernel = sho_kernel_1 + sho_kernel_2
-        
-        ax.scatter(cadence_offset, kernel, color='black',zorder=18)
-        #acf_quarter = acf(lc_i['flux'] - np.mean(lc_i['flux']), nlags=499, missing='conservative')
-        #ax.scatter(cadence_offset, acf_quarter - np.mean(acf_quarter[10:20]))
-        plot_acf(np.array(lc_i['flux'] - np.mean(lc_i['flux'])), lags=lags, use_vlines=False, ax=ax, missing='conservative')
-        ax.set_xlim(0,50)
-        #ax.set_ylim(-0.1,)
-
-    plt.show()
+    plot_acf(gridded, lags=lags - 1, ax=ax, use_vlines=False, alpha=None,
+             missing='conservative', markersize=2,
+             fft=True)  # without fft, short cadence data is very slow
+    ax.plot(cadence_offset, kernel, color='black', zorder=18)
+    ax.set_xlabel("lag [cadences]")
+    return fig, ax
 
 
 
@@ -447,4 +490,93 @@ def trace_plots(output_folder, system_id, cadence, trace):
     _ = corner.corner(trace, var_names=['mean', 't0', 'period', 'rho_star', 'r_star', 'u', 'depth', 'b', 'ror','r_p'],show_titles=True, title_fmt='0.4f')
     plt.show()
 
-    
+def likelihood_folded_plots(trace, lc, texp):
+    # Rebuild the individual light curves from the saved parameters 
+    t = lc["time"].value
+    y = lc['flux'].value
+    yerr = lc['flux_err'].value
+
+    names = ("period", "t0", "r_p", "b", "u", "r_star", "rho_star", "ecc", "omega")
+    period_, t0_, r_p_, b_, u_, ecc_, omega_ = [
+        tt.dvector(k) for k in ("period", "t0", "r_p", "b", "u", "ecc", "omega")
+    ]
+    r_star_, rho_star_ = tt.dscalar("r_star"), tt.dscalar("rho_star")
+
+    # Placeholder values so Theano can check shapes; they don't affect results
+    period_.tag.test_value = np.linspace(5.0, 25.0, 5)
+    t0_.tag.test_value = np.linspace(1.0, 4.0, 5)
+    r_p_.tag.test_value = np.full(5, 0.05)
+    b_.tag.test_value = np.full(5, 0.3)
+    u_.tag.test_value = np.array([0.3, 0.2])
+    r_star_.tag.test_value = 1.0
+    rho_star_.tag.test_value = 1.4
+    ecc_.tag.test_value = np.full(5, 0.1)
+    omega_.tag.test_value = np.zeros(5)
+    t_ = tt.dvector("t")
+    t_.tag.test_value = np.linspace(0.0, 10.0, 100)
+
+    inputs = [t_, period_, t0_, r_p_, b_, u_, r_star_, rho_star_, ecc_, omega_]
+    orbit = xo.orbits.KeplerianOrbit(
+        period=period_, t0=t0_, b=b_, r_star=r_star_, rho_star=rho_star_,
+        ecc=ecc_, omega=omega_)
+
+    lc = xo.LimbDarkLightCurve(u_[0], u_[1]).get_light_curve(
+        orbit=orbit, r=r_p_, t=t_, texp=texp)
+
+    light_curve_func = theano.function(inputs, lc)
+
+    post = trace.posterior.stack(sample=("chain", "draw"))
+    max_samples = 1000
+    if max_samples is not None and max_samples < post.sizes["sample"]:
+        idx = np.random.default_rng(1).choice(
+            post.sizes["sample"], max_samples, replace=False
+        )
+        post = post.isel(sample=idx)
+    params = [post[k].transpose("sample", ...).values for k in names]
+    samples = list(zip(*params))
+    lcs = np.array([light_curve_func(t, *sample) for sample in samples])
+    med_lcs = np.median(lcs, axis=0)  #
+
+    if "mean" in post:
+        mean = post["mean"].values
+    else:
+        print('No "mean" in trace; assuming a baseline of 1')
+        mean = np.ones(post.sizes["sample"])
+
+
+    for n, letter in enumerate("bcdef"):
+        plt.figure()
+
+        # Get the posterior median orbital parameters
+        period_trace = trace.posterior["period"].values[:, :, n]
+        p = np.median(period_trace)
+        t0 = np.median(trace.posterior["t0"].values[:, :, n])
+
+        # Remove all the other planets from the data
+        other = np.sum(np.delete(med_lcs, n, axis=1), axis=1)
+
+        # Plot the folded data
+        x_fold = (t - t0 + 0.5 * p) % p - 0.5 * p
+        y_planet = y - other
+        plt.plot(x_fold, y_planet, ".k", label="data", zorder=-1000)
+
+        # Evaluate every sample's model on a grid centered on its own transit time
+        phase_lc = np.linspace(-0.3, 0.3, 500)
+        model_samps = np.array([
+            light_curve_func(sample[1][n] + phase_lc, *sample)[:, n]  # sample[1] is t0
+            for sample in samples
+        ])
+        pred = np.percentile(model_samps + mean[:, None], [16, 50, 84], axis=0)
+
+        # Plot the median model and the 16-84% interval
+        plt.plot(phase_lc, pred[1], color="C1", label="model")
+        art = plt.fill_between(
+            phase_lc, pred[0], pred[2], color="C1", alpha=0.5, zorder=1000
+        )
+        art.set_edgecolor("none")
+
+        plt.legend(fontsize=10, loc=4)
+        plt.xlabel("time since transit [days]")
+        plt.ylabel("de-trended flux")
+        plt.title("planet {0}".format(letter))
+        plt.xlim(-0.3, 0.3)
